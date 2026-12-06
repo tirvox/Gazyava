@@ -83,7 +83,11 @@ app.MapPost("/api/avatar", async (HttpRequest request, TursoStore store, B2Store
         await store.SetAvatar(username, name, ct);
         return Results.Ok(new { avatarUrl = $"/api/avatar/{username}" });
     }
-    catch (Exception ex) { app.Logger.LogError(ex, "Avatar upload failed"); return Results.Problem("Avatar upload unavailable", statusCode: 503); }
+    catch (Exception ex)
+    {
+        app.Logger.LogError(ex, "Avatar upload failed");
+        return Results.Problem($"Avatar upload unavailable: {ex.Message}", statusCode: 503);
+    }
 }).DisableAntiforgery();
 app.MapGet("/api/avatar/{username}", async (string username, TursoStore store, B2Store b2, CancellationToken ct) =>
 {

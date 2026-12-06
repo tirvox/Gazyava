@@ -20,12 +20,13 @@ public sealed class B2Store
 
     private async Task<(string ApiUrl, string DownloadUrl, string Token, string AccountId)> Authorize(CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.backblazeb2.com/b2api/v2/b2_authorize_account");
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.backblazeb2.com/b2api/v4/b2_authorize_account");
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(_keyId + ":" + _key)));
         using var response = await _http.SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessAsync(response, ct);
         var body = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct))!;
-        return (body["apiUrl"]!.ToString(), body["downloadUrl"]!.ToString(),
+        var storageApi = body["apiInfo"]?["storageApi"] ?? body;
+        return (storageApi["apiUrl"]!.ToString(), storageApi["downloadUrl"]!.ToString(),
             body["authorizationToken"]!.ToString(), body["accountId"]!.ToString());
     }
 
@@ -35,13 +36,30 @@ public sealed class B2Store
         request.Headers.Authorization = new AuthenticationHeaderValue(token);
         request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         using var response = await _http.SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessAsync(response, ct);
         return JsonNode.Parse(await response.Content.ReadAsStringAsync(ct))!;
+    }
+
+    private static async Task EnsureSuccessAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        if (response.IsSuccessStatusCode) return;
+        string code = "";
+        string message = "";
+        try
+        {
+            var body = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct));
+            code = body?["code"]?.ToString() ?? "";
+            message = body?["message"]?.ToString() ?? "";
+        }
+        catch { }
+        string detail = string.Join(": ", new[] { code, message }.Where(value => !string.IsNullOrWhiteSpace(value)));
+        if (detail.Length == 0) detail = response.ReasonPhrase ?? "Unknown response";
+        throw new HttpRequestException($"Backblaze B2 returned {(int)response.StatusCode}: {detail}", null, response.StatusCode);
     }
 
     private async Task<string> BucketId((string ApiUrl, string DownloadUrl, string Token, string AccountId) auth, CancellationToken ct)
     {
-        var body = await Post(auth.ApiUrl + "/b2api/v2/b2_list_buckets", auth.Token,
+        var body = await Post(auth.ApiUrl + "/b2api/v4/b2_list_buckets", auth.Token,
             new JsonObject { ["accountId"] = auth.AccountId, ["bucketName"] = _bucketName }, ct);
         var buckets = body["buckets"]?.AsArray();
         return buckets is { Count: > 0 } ? buckets[0]?["bucketId"]?.ToString() ?? throw new InvalidOperationException("B2 bucket ID missing")
@@ -52,16 +70,35 @@ public sealed class B2Store
     {
         var auth = await Authorize(ct);
         var bucketId = await BucketId(auth, ct);
-        var upload = await Post(auth.ApiUrl + "/b2api/v2/b2_get_upload_url", auth.Token,
-            new JsonObject { ["bucketId"] = bucketId }, ct);
-        using var request = new HttpRequestMessage(HttpMethod.Post, upload["uploadUrl"]!.ToString());
-        request.Headers.TryAddWithoutValidation("Authorization", upload["authorizationToken"]!.ToString());
-        request.Headers.TryAddWithoutValidation("X-Bz-File-Name", Uri.EscapeDataString(fileName));
-        request.Headers.TryAddWithoutValidation("X-Bz-Content-Sha1", Convert.ToHexString(SHA1.HashData(bytes)).ToLowerInvariant());
-        request.Content = new ByteArrayContent(bytes);
-        request.Content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
-        using var response = await _http.SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
+        string sha1 = Convert.ToHexString(SHA1.HashData(bytes)).ToLowerInvariant();
+        for (int attempt = 1; attempt <= 5; attempt++)
+        {
+            try
+            {
+                var upload = await Post(auth.ApiUrl + "/b2api/v4/b2_get_upload_url", auth.Token,
+                    new JsonObject { ["bucketId"] = bucketId }, ct);
+                using var request = new HttpRequestMessage(HttpMethod.Post, upload["uploadUrl"]!.ToString());
+                request.Headers.TryAddWithoutValidation("Authorization", upload["authorizationToken"]!.ToString());
+                request.Headers.TryAddWithoutValidation("X-Bz-File-Name", Uri.EscapeDataString(fileName));
+                request.Headers.TryAddWithoutValidation("X-Bz-Content-Sha1", sha1);
+                request.Content = new ByteArrayContent(bytes);
+                request.Content.Headers.ContentLength = bytes.LongLength;
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+                using var response = await _http.SendAsync(request, ct);
+                if (response.IsSuccessStatusCode) return;
+                if (((int)response.StatusCode >= 500 || response.StatusCode == System.Net.HttpStatusCode.RequestTimeout) && attempt < 5)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(250 * attempt), ct);
+                    continue;
+                }
+                await EnsureSuccessAsync(response, ct);
+            }
+            catch (HttpRequestException ex) when (attempt < 5 &&
+                (ex.StatusCode == null || (int)ex.StatusCode >= 500 || ex.StatusCode == System.Net.HttpStatusCode.RequestTimeout))
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(250 * attempt), ct);
+            }
+        }
     }
 
     public async Task<byte[]> Download(string fileName, CancellationToken ct)
@@ -71,7 +108,7 @@ public sealed class B2Store
             auth.DownloadUrl + "/file/" + Uri.EscapeDataString(_bucketName) + "/" + string.Join('/', fileName.Split('/').Select(Uri.EscapeDataString)));
         request.Headers.TryAddWithoutValidation("Authorization", auth.Token);
         using var response = await _http.SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessAsync(response, ct);
         return await response.Content.ReadAsByteArrayAsync(ct);
     }
 }

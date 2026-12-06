@@ -55,6 +55,7 @@ public sealed class TursoStore
             if (_ready) return;
             await Sql("CREATE TABLE IF NOT EXISTS gazyava_users (username TEXT PRIMARY KEY COLLATE NOCASE, password_hash TEXT NOT NULL, avatar_file TEXT, created_at TEXT NOT NULL)", ct);
             await Sql("CREATE TABLE IF NOT EXISTS gazyava_sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, expires_at INTEGER NOT NULL)", ct);
+            await Sql("CREATE TABLE IF NOT EXISTS gazyava_profiles (username TEXT PRIMARY KEY COLLATE NOCASE, bio TEXT NOT NULL DEFAULT '', show_server INTEGER NOT NULL DEFAULT 1, show_playtime INTEGER NOT NULL DEFAULT 1)", ct);
             _ready = true;
         }
         finally { _gate.Release(); }
@@ -108,7 +109,19 @@ public sealed class TursoStore
         await Ensure(ct);
         var body = await Sql("SELECT username, avatar_file, created_at FROM gazyava_users WHERE username = ?", ct, username);
         var name = Cell(body, 0, 0);
-        return name is null ? null : new { username = name, avatarUrl = Cell(body, 0, 1) is null ? null : "/api/avatar/" + name, createdAt = Cell(body, 0, 2) };
+        if (name is null) return null;
+        var settings = await Sql("SELECT bio, show_server, show_playtime FROM gazyava_profiles WHERE username = ?", ct, name);
+        return new { username = name, avatarUrl = Cell(body, 0, 1) is null ? null : "/api/avatar/" + name,
+            createdAt = Cell(body, 0, 2), bio = Cell(settings, 0, 0) ?? "",
+            showServer = Cell(settings, 0, 1) is not "0", showPlaytime = Cell(settings, 0, 2) is not "0" };
+    }
+
+    public async Task SaveProfile(string username, string bio, bool showServer, bool showPlaytime, CancellationToken ct)
+    {
+        await Ensure(ct);
+        await Sql("INSERT INTO gazyava_profiles (username, bio, show_server, show_playtime) VALUES (?, ?, ?, ?) " +
+            "ON CONFLICT(username) DO UPDATE SET bio = excluded.bio, show_server = excluded.show_server, show_playtime = excluded.show_playtime",
+            ct, username, bio, showServer ? "1" : "0", showPlaytime ? "1" : "0");
     }
 
     public async Task SetAvatar(string username, string fileName, CancellationToken ct)

@@ -48,6 +48,17 @@ app.MapPost("/api/auth/login", async (Credentials request, TursoStore store, Can
     }
     catch (Exception ex) { app.Logger.LogError(ex, "Login failed"); return Results.Problem("Login unavailable", statusCode: 503); }
 });
+app.MapGet("/api/auth/session", async (HttpRequest request, TursoStore store, CancellationToken ct) =>
+{
+    var token = Bearer(request);
+    if (token is null) return Results.Unauthorized();
+    try
+    {
+        var username = await store.UsernameForSession(token, ct);
+        return username is null ? Results.Unauthorized() : Results.Ok(new { username });
+    }
+    catch (Exception ex) { app.Logger.LogError(ex, "Session validation failed"); return Results.Problem("Session validation unavailable", statusCode: 503); }
+});
 app.MapGet("/api/profile/{username}", async (string username, TursoStore store, CancellationToken ct) =>
 {
     if (!ValidName(username)) return Results.BadRequest();
@@ -57,6 +68,21 @@ app.MapGet("/api/profile/{username}", async (string username, TursoStore store, 
         return profile is null ? Results.NotFound() : Results.Ok(profile);
     }
     catch (Exception ex) { app.Logger.LogError(ex, "Profile failed"); return Results.Problem("Profile unavailable", statusCode: 503); }
+});
+app.MapPost("/api/profile", async (ProfileSettings settings, HttpRequest request, TursoStore store, CancellationToken ct) =>
+{
+    var token = Bearer(request);
+    if (token is null) return Results.Unauthorized();
+    try
+    {
+        var username = await store.UsernameForSession(token, ct);
+        if (username is null) return Results.Unauthorized();
+        string bio = (settings.Bio ?? "").Trim();
+        if (bio.Length > 300) return Results.BadRequest(new { error = "Описание должно быть не длиннее 300 символов." });
+        await store.SaveProfile(username, bio, settings.ShowServer, settings.ShowPlaytime, ct);
+        return Results.Ok(await store.Profile(username, ct));
+    }
+    catch (Exception ex) { app.Logger.LogError(ex, "Profile save failed"); return Results.Problem("Не удалось сохранить профиль на сервере.", statusCode: 503); }
 });
 app.MapPost("/api/avatar", async (HttpRequest request, TursoStore store, B2Store b2, CancellationToken ct) =>
 {
@@ -118,3 +144,4 @@ static bool ValidImage(byte[] bytes, string suffix) => suffix switch
     _ => false
 };
 public sealed record Credentials(string Username, string Password);
+public sealed record ProfileSettings(string? Bio, bool ShowServer, bool ShowPlaytime);

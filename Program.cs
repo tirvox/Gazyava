@@ -14,8 +14,8 @@ var app = builder.Build();
 app.MapGet("/health", () => Results.Ok(new { ok = true, service = "GazyavaDLC API" }));
 app.MapPost("/api/auth/register", async (Credentials request, TursoStore store, CancellationToken ct) =>
 {
-    if (!ValidName(request.Username) || request.Password is null || request.Password.Length is < 10 or > 128)
-        return Results.BadRequest(new { error = "Username must be 3–16 letters, digits or underscores; password must be 10–128 characters." });
+    if (!ValidName(request.Username) || request.Password is null || request.Password.Length is < 6 or > 128)
+        return Results.BadRequest(new { error = "Username must be 3–16 letters, digits or underscores; password must be 6–128 characters." });
     try
     {
         if (!await store.Register(request.Username, request.Password, ct)) return Results.Conflict(new { error = "Username exists." });

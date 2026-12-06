@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import socket
 import sqlite3
+import struct
+import zlib
 import subprocess
 import threading
 import time
@@ -92,7 +94,17 @@ try:
     result = api('/api/players/query', {'names': ['GameAlpha']})
     assert result[0]['username'] == 'TestAlpha' and result[0]['cosmetics'] == ['hat_test']
     api('/api/skin', {'png': 'invalid'}, a, 400)
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
+    png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 64, 64, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(bytes(64 * (1 + 64 * 4)))) + chunk(b'IEND', b'')
+    encoded = base64.b64encode(png).decode()
+    api('/api/skin', {'png': encoded}, a)
+    assert api('/api/players/query', {'names': ['GameAlpha']})[0]['skin'] == encoded
+    api('/api/players/publish', {'gameName': 'GameAlpha', 'cosmetics': []}, a)
+    cleared = api('/api/players/query', {'names': ['GameAlpha']})[0]
+    assert cleared['skin'] == encoded and cleared['cosmetics'] == [], 'cosmetic updates preserve uploaded skin'
     api('/api/skin', {'png': ''}, a)
+    assert not api('/api/players/query', {'names': ['GameAlpha']})[0]['skin']
     api('/api/players/query', {'names': ['bad/name']}, expected=400)
     assert api('/api/auth/session', token=a)['username'] == 'TestAlpha'
     print('PASS: requests, cancel ownership, decline, mutual accept, removal, appearance exchange, input validation, session restore')

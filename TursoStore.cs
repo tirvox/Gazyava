@@ -37,8 +37,14 @@ public sealed class TursoStore
         return body;
     }
 
-    private static string? Cell(JsonNode body, int row, int column) =>
-        body["results"]?[0]?["response"]?["result"]?["rows"]?[row]?[column]?["value"]?.ToString();
+    private static string? Cell(JsonNode body, int row, int column)
+    {
+        var rows = body["results"]?[0]?["response"]?["result"]?["rows"]?.AsArray();
+        if (rows is null || row < 0 || row >= rows.Count) return null;
+        var cells = rows[row]?.AsArray();
+        if (cells is null || column < 0 || column >= cells.Count) return null;
+        return cells[column]?["value"]?.ToString();
+    }
 
     private async Task Ensure(CancellationToken ct)
     {

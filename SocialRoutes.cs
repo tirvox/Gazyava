@@ -42,6 +42,14 @@ public static class SocialRoutes
             if (owner is null) return Results.Unauthorized();
             return Results.Ok(new { ok = true, png = await store.Skin(owner, ct) ?? "" });
         });
+        app.MapGet("/api/skin/{username}", async (string username, HttpRequest request, TursoStore store, CancellationToken ct) =>
+        {
+            var owner = await Owner(request, store, ct);
+            if (owner is null) return Results.Unauthorized();
+            if (!Name(username)) return Results.BadRequest();
+            if (!owner.Equals(username, StringComparison.OrdinalIgnoreCase) && !await store.IsFriend(owner, username, ct)) return Results.StatusCode(403);
+            return Results.Ok(new { ok = true, username, skin = await store.Skin(username, ct) ?? "" });
+        });
         app.MapPost("/api/skin", async (SkinRequest body, HttpRequest request, TursoStore store, CancellationToken ct) =>
         {
             var owner = await Owner(request, store, ct);

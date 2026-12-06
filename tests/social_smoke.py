@@ -101,6 +101,11 @@ try:
     api('/api/skin', {'png': encoded}, a)
     assert api('/api/skin', token=a)['png'] == encoded
     assert not api('/api/skin', token=b)['png'], 'skins belong to accounts, not launcher installation'
+    api('/api/skin/TestAlpha', token=b, expected=403)
+    api('/api/friends', {'nick': 'TestBravo', 'action': 'send'}, a)
+    api('/api/friends', {'nick': 'TestAlpha', 'action': 'accept'}, b)
+    assert api('/api/skin/TestAlpha', token=b)['skin'] == encoded
+    assert not api('/api/skin/TestBravo', token=a)['skin']
     api('/api/skin', expected=401)
     assert api('/api/players/query', {'names': ['GameAlpha']})[0]['skin'] == encoded
     api('/api/players/publish', {'gameName': 'GameAlpha', 'cosmetics': []}, a)

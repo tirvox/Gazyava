@@ -66,6 +66,12 @@ public sealed partial class TursoStore
         return Cell(await Sql("SELECT skin FROM gazyava_players WHERE username = ?", ct, owner), 0, 0);
     }
 
+    public async Task<bool> IsFriend(string owner, string nick, CancellationToken ct)
+    {
+        await Ensure(ct);
+        return Cell(await Sql("SELECT 1 FROM gazyava_friendships WHERE status='accepted' AND ((sender=? AND receiver=?) OR (sender=? AND receiver=?))", ct, owner, nick, nick, owner), 0, 0) != null;
+    }
+
     public async Task<object> Players(string[] names, CancellationToken ct)
     {
         await Ensure(ct);

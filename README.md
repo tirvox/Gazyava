@@ -1,13 +1,22 @@
 # GazyavaDLC API
 
-Deploy this folder to Railway as a Docker service. Railway will build the included Dockerfile. Add secrets only in Railway **Variables**, never to GitHub:
+ASP.NET Core API for launcher accounts and profile avatars. Deploy this repository on Railway using the included Dockerfile.
 
-- `B2_KEY_ID`
-- `B2_APPLICATION_KEY`
-- `B2_BUCKET_NAME`
-- `TURSO_DATABASE_URL`
-- `TURSO_AUTH_TOKEN`
+Set these Railway Variables; never put their secret values in GitHub or the launcher:
 
-Health check: `GET /health`.
+- `TURSO_DATABASE_URL` — Turso database URL (`libsql://...`).
+- `TURSO_AUTH_TOKEN` — database auth token.
+- `B2_KEY_ID` — Backblaze application key ID.
+- `B2_APPLICATION_KEY` — Backblaze application key.
+- `B2_BUCKET_NAME` — private bucket name.
 
-Avatar upload route reserves a 25 MiB limit. B2 upload and authentication/profile storage still need implementation and database schema before these routes can serve users; the placeholder routes intentionally return HTTP 503. Rotate any credentials previously pasted into chat before configuring Railway.
+Routes:
+
+- `GET /health`
+- `POST /api/auth/register` JSON `{ "username": "name", "password": "at-least-10-chars" }`
+- `POST /api/auth/login` with the same JSON; returns a bearer session token.
+- `GET /api/profile/{username}`
+- `POST /api/avatar` multipart form field `image`, with `Authorization: Bearer <token>`. PNG, JPEG, and WebP files up to 25 MiB are accepted.
+- `GET /api/avatar/{username}` streams the stored avatar.
+
+The API creates its `gazyava_users` and `gazyava_sessions` tables on first use. Passwords are stored as PBKDF2 hashes; session tokens are stored as SHA-256 hashes. Avatar uploads require a valid session.

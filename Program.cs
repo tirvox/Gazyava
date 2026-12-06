@@ -1,33 +1,101 @@
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
-    policy.WithOrigins(builder.Configuration["CLIENT_ORIGIN"] ?? "*")
-        .AllowAnyHeader().AllowAnyMethod()));
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 26L * 1024 * 1024);
+builder.Services.AddHttpClient();
+builder.Services.AddSingleton<TursoStore>();
+builder.Services.AddSingleton<B2Store>();
 var app = builder.Build();
-app.UseCors();
 
 app.MapGet("/health", () => Results.Ok(new { ok = true, service = "GazyavaDLC API" }));
-
-app.MapPost("/api/avatar", async (HttpRequest request, IConfiguration config, CancellationToken ct) =>
+app.MapPost("/api/auth/register", async (Credentials request, TursoStore store, CancellationToken ct) =>
 {
-    const long maxBytes = 25L * 1024 * 1024;
-    if (request.ContentLength is > maxBytes) return Results.Problem("Image exceeds 25 MB.", statusCode: 413);
-    if (!request.HasFormContentType) return Results.BadRequest(new { error = "Expected multipart/form-data." });
-    var form = await request.ReadFormAsync(ct);
-    var file = form.Files.GetFile("image");
-    if (file is null || file.Length == 0) return Results.BadRequest(new { error = "Image file is required." });
-    if (file.Length > maxBytes) return Results.Problem("Image exceeds 25 MB.", statusCode: 413);
-    var bucket = config["B2_BUCKET_NAME"];
-    var keyId = config["B2_KEY_ID"];
-    var appKey = config["B2_APPLICATION_KEY"];
-    if (string.IsNullOrWhiteSpace(bucket) || string.IsNullOrWhiteSpace(keyId) || string.IsNullOrWhiteSpace(appKey))
-        return Results.Problem("B2 server variables are not configured.", statusCode: 503);
-    return Results.Problem("B2 upload endpoint is not configured yet.", statusCode: 503);
+    if (!ValidName(request.Username) || request.Password is null || request.Password.Length is < 10 or > 128)
+        return Results.BadRequest(new { error = "Username must be 3–16 letters, digits or underscores; password must be 10–128 characters." });
+    try
+    {
+        if (!await store.Register(request.Username, request.Password, ct)) return Results.Conflict(new { error = "Username exists." });
+        return Results.Ok(await store.Login(request.Username, request.Password, ct));
+    }
+    catch (Exception ex) { app.Logger.LogError(ex, "Registration failed"); return Results.Problem("Registration unavailable", statusCode: 503); }
+});
+app.MapPost("/api/auth/login", async (Credentials request, TursoStore store, CancellationToken ct) =>
+{
+    if (!ValidName(request.Username) || string.IsNullOrEmpty(request.Password)) return Results.Unauthorized();
+    try
+    {
+        var session = await store.Login(request.Username, request.Password, ct);
+        return session is null ? Results.Unauthorized() : Results.Ok(session);
+    }
+    catch (Exception ex) { app.Logger.LogError(ex, "Login failed"); return Results.Problem("Login unavailable", statusCode: 503); }
+});
+app.MapGet("/api/profile/{username}", async (string username, TursoStore store, CancellationToken ct) =>
+{
+    if (!ValidName(username)) return Results.BadRequest();
+    try
+    {
+        var profile = await store.Profile(username, ct);
+        return profile is null ? Results.NotFound() : Results.Ok(profile);
+    }
+    catch (Exception ex) { app.Logger.LogError(ex, "Profile failed"); return Results.Problem("Profile unavailable", statusCode: 503); }
+});
+app.MapPost("/api/avatar", async (HttpRequest request, TursoStore store, B2Store b2, CancellationToken ct) =>
+{
+    var token = Bearer(request);
+    if (token is null) return Results.Unauthorized();
+    try
+    {
+        var username = await store.UsernameForSession(token, ct);
+        if (username is null) return Results.Unauthorized();
+        if (request.ContentLength is > 26L * 1024 * 1024) return Results.Problem("Image exceeds 25 MB", statusCode: 413);
+        if (!request.HasFormContentType) return Results.BadRequest(new { error = "Expected multipart/form-data" });
+        var file = (await request.ReadFormAsync(ct)).Files.GetFile("image");
+        if (file is null || file.Length == 0) return Results.BadRequest(new { error = "Image required" });
+        if (file.Length > 25L * 1024 * 1024) return Results.Problem("Image exceeds 25 MB", statusCode: 413);
+        var suffix = file.ContentType switch { "image/png" => ".png", "image/jpeg" => ".jpg", "image/webp" => ".webp", _ => null };
+        if (suffix is null) return Results.BadRequest(new { error = "Only PNG, JPEG and WebP images are accepted" });
+        await using var input = file.OpenReadStream();
+        using var memory = new MemoryStream();
+        await input.CopyToAsync(memory, ct);
+        var bytes = memory.ToArray();
+        if (!ValidImage(bytes, suffix)) return Results.BadRequest(new { error = "Invalid image" });
+        var name = $"avatars/{username.ToLowerInvariant()}/{Guid.NewGuid():N}{suffix}";
+        await b2.Upload(name, bytes, file.ContentType, ct);
+        await store.SetAvatar(username, name, ct);
+        return Results.Ok(new { avatarUrl = $"/api/avatar/{username}" });
+    }
+    catch (Exception ex) { app.Logger.LogError(ex, "Avatar upload failed"); return Results.Problem("Avatar upload unavailable", statusCode: 503); }
 }).DisableAntiforgery();
-
-app.MapPost("/api/auth/register", () => Results.Problem("Auth storage is not configured yet.", statusCode: 503));
-app.MapPost("/api/auth/login", () => Results.Problem("Auth storage is not configured yet.", statusCode: 503));
-app.MapGet("/api/profile/{username}", (string username) => Results.Problem("Profile storage is not configured yet.", statusCode: 503));
-
+app.MapGet("/api/avatar/{username}", async (string username, TursoStore store, B2Store b2, CancellationToken ct) =>
+{
+    if (!ValidName(username)) return Results.BadRequest();
+    try
+    {
+        var name = await store.Avatar(username, ct);
+        if (name is null) return Results.NotFound();
+        var bytes = await b2.Download(name, ct);
+        var type = name.EndsWith(".png") ? "image/png" : name.EndsWith(".webp") ? "image/webp" : "image/jpeg";
+        return Results.File(bytes, type);
+    }
+    catch (Exception ex) { app.Logger.LogError(ex, "Avatar download failed"); return Results.Problem("Avatar unavailable", statusCode: 503); }
+});
 app.Run();
+
+static bool ValidName(string? name) => name is not null && Regex.IsMatch(name, "^[A-Za-z0-9_]{3,16}$");
+static string? Bearer(HttpRequest request)
+{
+    var header = request.Headers.Authorization.ToString();
+    return header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? header[7..].Trim() : null;
+}
+static bool ValidImage(byte[] bytes, string suffix) => suffix switch
+{
+    ".png" => bytes.Length > 8 && bytes.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }),
+    ".jpg" => bytes.Length > 3 && bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255,
+    ".webp" => bytes.Length > 12 && bytes.AsSpan(0, 4).SequenceEqual("RIFF"u8) && bytes.AsSpan(8, 4).SequenceEqual("WEBP"u8),
+    _ => false
+};
+public sealed record Credentials(string Username, string Password);

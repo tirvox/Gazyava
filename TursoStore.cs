@@ -3,7 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 
-public sealed class TursoStore
+public sealed partial class TursoStore
 {
     private readonly HttpClient _http;
     private readonly string _url;
@@ -56,6 +56,8 @@ public sealed class TursoStore
             await Sql("CREATE TABLE IF NOT EXISTS gazyava_users (username TEXT PRIMARY KEY COLLATE NOCASE, password_hash TEXT NOT NULL, avatar_file TEXT, created_at TEXT NOT NULL)", ct);
             await Sql("CREATE TABLE IF NOT EXISTS gazyava_sessions (token_hash TEXT PRIMARY KEY, username TEXT NOT NULL, expires_at INTEGER NOT NULL)", ct);
             await Sql("CREATE TABLE IF NOT EXISTS gazyava_profiles (username TEXT PRIMARY KEY COLLATE NOCASE, bio TEXT NOT NULL DEFAULT '', show_server INTEGER NOT NULL DEFAULT 1, show_playtime INTEGER NOT NULL DEFAULT 1)", ct);
+            await Sql("CREATE TABLE IF NOT EXISTS gazyava_friendships (sender TEXT COLLATE NOCASE NOT NULL, receiver TEXT COLLATE NOCASE NOT NULL, status TEXT NOT NULL, PRIMARY KEY(sender, receiver))", ct);
+            await Sql("CREATE TABLE IF NOT EXISTS gazyava_players (username TEXT PRIMARY KEY COLLATE NOCASE, game_name TEXT NOT NULL COLLATE NOCASE, cosmetics TEXT NOT NULL DEFAULT '[]', skin TEXT, last_seen INTEGER NOT NULL)", ct);
             _ready = true;
         }
         finally { _gate.Release(); }

@@ -10,6 +10,15 @@ public static class SocialRoutes
     }
     public static void MapSocial(this WebApplication app)
     {
+        app.MapPost("/api/playtime", async (PlaytimeRequest body, HttpRequest request, TursoStore store, CancellationToken ct) =>
+        {
+            var owner = await Owner(request, store, ct);
+            if (owner is null) return Results.Unauthorized();
+            if (!Guid.TryParseExact(body.RunId, "N", out _) || body.Seconds < 0 || body.Seconds > 604800) return Results.BadRequest();
+            await store.ReportPlaytime(owner, body.RunId, body.Seconds, ct);
+            var stats = await store.AccountStats(owner, ct);
+            return Results.Ok(new { ok = true, username = owner, id = stats.Id, playMinutes = stats.Seconds / 60, playSeconds = stats.Seconds });
+        });
         app.MapGet("/api/friends", async (HttpRequest request, TursoStore store, CancellationToken ct) =>
         {
             var owner = await Owner(request, store, ct);
@@ -69,4 +78,5 @@ public static class SocialRoutes
     public sealed record PlayerAppearance(string GameName, string[] Cosmetics);
     public sealed record PlayerQuery(string[] Names);
     public sealed record SkinRequest(string? Png);
+    public sealed record PlaytimeRequest(string RunId, long Seconds);
 }

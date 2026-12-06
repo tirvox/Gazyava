@@ -15,6 +15,9 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 db = sqlite3.connect(':memory:', check_same_thread=False)
+db.execute("CREATE TABLE gazyava_users (username TEXT PRIMARY KEY COLLATE NOCASE, password_hash TEXT NOT NULL, avatar_file TEXT, created_at TEXT NOT NULL)")
+db.execute("INSERT INTO gazyava_users(username,password_hash,created_at) VALUES ('LegacyUser','fixture','2026-01-01')")
+db.commit()
 gate = threading.Lock()
 
 class TursoFixture(BaseHTTPRequestHandler):
@@ -116,6 +119,25 @@ try:
     assert not api('/api/players/query', {'names': ['GameAlpha']})[0]['skin']
     api('/api/players/query', {'names': ['bad/name']}, expected=400)
     assert api('/api/auth/session', token=a)['username'] == 'TestAlpha'
+    legacy = api('/api/profile/LegacyUser')
+    alpha = api('/api/auth/session', token=a)
+    bravo = api('/api/auth/session', token=b)
+    assert legacy['id'] > 0 and len({legacy['id'], alpha['id'], bravo['id']}) == 3
+    run = 'a' * 32
+    api('/api/playtime', {'runId': run, 'seconds': 60}, a)
+    api('/api/playtime', {'runId': run, 'seconds': 60}, a)
+    api('/api/playtime', {'runId': run, 'seconds': 30}, a)
+    assert api('/api/profile/TestAlpha')['playMinutes'] == 1, 'launcher and game cannot double-count a run'
+    api('/api/playtime', {'runId': run, 'seconds': 600}, b)
+    assert api('/api/profile/TestBravo')['playMinutes'] == 0, 'another account cannot claim the run'
+    api('/api/playtime', {'runId': 'b' * 32, 'seconds': 60}, a)
+    assert api('/api/profile/TestAlpha')['playMinutes'] == 2
+    api('/api/profile', {'bio': '', 'showServer': True, 'showPlaytime': False}, a)
+    assert api('/api/profile/TestAlpha')['playMinutes'] is None
+    restored = api('/api/auth/login', {'username': 'TestAlpha', 'password': 'fixture-password'})
+    assert restored['id'] == alpha['id'] and restored['playMinutes'] == 2
+    assert api('/api/profile/LegacyUser')['id'] == legacy['id']
+    print('PASS: migrated/stable IDs, cumulative playtime, duplicate/out-of-order reports, account isolation, privacy, login persistence')
     print('PASS: requests, cancel ownership, decline, mutual accept, removal, appearance exchange, input validation, session restore')
 finally:
     proc.terminate()

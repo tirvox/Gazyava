@@ -56,7 +56,9 @@ app.MapGet("/api/auth/session", async (HttpRequest request, TursoStore store, Ca
     try
     {
         var username = await store.UsernameForSession(token, ct);
-        return username is null ? Results.Unauthorized() : Results.Ok(new { username });
+        if (username is null) return Results.Unauthorized();
+        var stats = await store.AccountStats(username, ct);
+        return Results.Ok(new { username, id = stats.Id, playMinutes = stats.Seconds / 60 });
     }
     catch (Exception ex) { app.Logger.LogError(ex, "Session validation failed"); return Results.Problem("Session validation unavailable", statusCode: 503); }
 });

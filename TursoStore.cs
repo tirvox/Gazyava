@@ -58,6 +58,9 @@ public sealed partial class TursoStore
             await Sql("CREATE TABLE IF NOT EXISTS gazyava_profiles (username TEXT PRIMARY KEY COLLATE NOCASE, bio TEXT NOT NULL DEFAULT '', show_server INTEGER NOT NULL DEFAULT 1, show_playtime INTEGER NOT NULL DEFAULT 1)", ct);
             await Sql("CREATE TABLE IF NOT EXISTS gazyava_friendships (sender TEXT COLLATE NOCASE NOT NULL, receiver TEXT COLLATE NOCASE NOT NULL, status TEXT NOT NULL, PRIMARY KEY(sender, receiver))", ct);
             await Sql("CREATE TABLE IF NOT EXISTS gazyava_players (username TEXT PRIMARY KEY COLLATE NOCASE, game_name TEXT NOT NULL COLLATE NOCASE, cosmetics TEXT NOT NULL DEFAULT '[]', skin TEXT, last_seen INTEGER NOT NULL)", ct);
+            await Sql("CREATE TABLE IF NOT EXISTS gazyava_account_ids (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE)", ct);
+            await Sql("INSERT OR IGNORE INTO gazyava_account_ids(username) SELECT username FROM gazyava_users ORDER BY created_at, username", ct);
+            await Sql("CREATE TABLE IF NOT EXISTS gazyava_play_runs (run_id TEXT PRIMARY KEY, username TEXT NOT NULL COLLATE NOCASE, seconds INTEGER NOT NULL DEFAULT 0)", ct);
             _ready = true;
         }
         finally { _gate.Release(); }
@@ -95,7 +98,8 @@ public sealed partial class TursoStore
         var expires = DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds();
         await Sql("INSERT INTO gazyava_sessions (token_hash, username, expires_at) VALUES (?, ?, ?)", ct,
             Hash(token), username, expires.ToString());
-        return new { token, username, expiresAt = expires };
+        var stats = await AccountStats(username, ct);
+        return new { token, username, expiresAt = expires, id = stats.Id, playMinutes = stats.Seconds / 60 };
     }
 
     public async Task<string?> UsernameForSession(string token, CancellationToken ct)
@@ -113,9 +117,27 @@ public sealed partial class TursoStore
         var name = Cell(body, 0, 0);
         if (name is null) return null;
         var settings = await Sql("SELECT bio, show_server, show_playtime FROM gazyava_profiles WHERE username = ?", ct, name);
+        var stats = await AccountStats(name, ct);
+        bool showPlaytime = Cell(settings, 0, 2) is not "0";
         return new { username = name, avatarUrl = Cell(body, 0, 1) is null ? null : "/api/avatar/" + name,
             createdAt = Cell(body, 0, 2), bio = Cell(settings, 0, 0) ?? "",
-            showServer = Cell(settings, 0, 1) is not "0", showPlaytime = Cell(settings, 0, 2) is not "0" };
+            id = stats.Id, playMinutes = showPlaytime ? (long?)(stats.Seconds / 60) : null,
+            playSeconds = showPlaytime ? (long?)stats.Seconds : null,
+            showServer = Cell(settings, 0, 1) is not "0", showPlaytime };
+    }
+
+    public async Task<(long Id, long Seconds)> AccountStats(string username, CancellationToken ct)
+    {
+        await Ensure(ct);
+        await Sql("INSERT OR IGNORE INTO gazyava_account_ids(username) VALUES (?)", ct, username);
+        var body = await Sql("SELECT id, (SELECT COALESCE(SUM(seconds),0) FROM gazyava_play_runs WHERE username=?) FROM gazyava_account_ids WHERE username=?", ct, username, username);
+        return (long.Parse(Cell(body, 0, 0)!), long.Parse(Cell(body, 0, 1)!));
+    }
+
+    public async Task ReportPlaytime(string username, string runId, long seconds, CancellationToken ct)
+    {
+        await Ensure(ct);
+        await Sql("INSERT INTO gazyava_play_runs(run_id, username, seconds) VALUES (?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET seconds=MAX(seconds,excluded.seconds) WHERE username=excluded.username", ct, runId, username, seconds.ToString());
     }
 
     public async Task SaveProfile(string username, string bio, bool showServer, bool showPlaytime, CancellationToken ct)

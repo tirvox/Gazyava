@@ -11,6 +11,7 @@ builder.Services.AddSingleton<TursoStore>();
 builder.Services.AddSingleton<B2Store>();
 var app = builder.Build();
 app.MapSocial();
+app.MapMarket();
 
 app.MapGet("/health", () => Results.Ok(new { ok = true, service = "GazyavaDLC API" }));
 app.MapGet("/health/ready", async (TursoStore store, CancellationToken ct) =>

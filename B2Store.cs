@@ -33,7 +33,7 @@ public sealed class B2Store
     private async Task<JsonNode> Post(string url, string token, JsonObject body, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, url);
-        request.Headers.Authorization = new AuthenticationHeaderValue(token);
+        request.Headers.TryAddWithoutValidation("Authorization", token);
         request.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
         using var response = await _http.SendAsync(request, ct);
         await EnsureSuccessAsync(response, ct);

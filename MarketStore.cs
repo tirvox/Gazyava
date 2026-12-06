@@ -30,8 +30,7 @@ public sealed partial class TursoStore
         string now = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
         if (id != null)
         {
-            var existing = Rows(await Sql("SELECT owner, kind FROM gazyava_market WHERE id = ?", ct, id));
-            if (existing.Count == 0 || !existing[0]![0]!["value"]!.ToString().Equals(owner, StringComparison.OrdinalIgnoreCase) || existing[0]![1]!["value"]!.ToString()!.Equals(kind, StringComparison.Ordinal))
+            if (Cell(await Sql("SELECT 1 FROM gazyava_market WHERE id = ? AND owner = ? AND kind = ?", ct, id, owner, kind), 0, 0) is null)
                 throw new UnauthorizedAccessException("Изменять публикацию может только её автор.");
             await Sql("UPDATE gazyava_market SET title = ?, body = ?, version = version + 1, updated_at = ? WHERE id = ?", ct, title, body, now, id);
             return new { id, updated = true };

@@ -12,6 +12,15 @@ builder.Services.AddSingleton<B2Store>();
 var app = builder.Build();
 
 app.MapGet("/health", () => Results.Ok(new { ok = true, service = "GazyavaDLC API" }));
+app.MapGet("/health/ready", async (TursoStore store, CancellationToken ct) =>
+{
+    try { await store.Check(ct); return Results.Ok(new { ok = true, database = "connected" }); }
+    catch (Exception ex)
+    {
+        app.Logger.LogError(ex, "Turso readiness check failed");
+        return Results.Problem("Database unavailable. Check Railway variables and deployment logs.", statusCode: 503);
+    }
+});
 app.MapPost("/api/auth/register", async (Credentials request, TursoStore store, CancellationToken ct) =>
 {
     if (!ValidName(request.Username) || request.Password is null || request.Password.Length is < 6 or > 128)
@@ -21,7 +30,7 @@ app.MapPost("/api/auth/register", async (Credentials request, TursoStore store, 
         if (!await store.Register(request.Username, request.Password, ct)) return Results.Conflict(new { error = "Username exists." });
         return Results.Ok(await store.Login(request.Username, request.Password, ct));
     }
-    catch (Exception ex) { app.Logger.LogError(ex, "Registration failed"); return Results.Problem("Registration unavailable", statusCode: 503); }
+    catch (Exception ex) { app.Logger.LogError(ex, "Registration failed"); return Results.Problem("Database unavailable. Check Railway deployment logs.", statusCode: 503); }
 });
 app.MapPost("/api/auth/login", async (Credentials request, TursoStore store, CancellationToken ct) =>
 {

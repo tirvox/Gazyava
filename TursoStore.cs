@@ -53,6 +53,13 @@ public sealed class TursoStore
         finally { _gate.Release(); }
     }
 
+    public async Task<bool> Check(CancellationToken ct)
+    {
+        await Ensure(ct);
+        await Sql("SELECT 1", ct);
+        return true;
+    }
+
     public async Task<bool> Register(string username, string password, CancellationToken ct)
     {
         await Ensure(ct);

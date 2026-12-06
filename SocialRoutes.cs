@@ -36,6 +36,12 @@ public static class SocialRoutes
             if (body.Names == null || body.Names.Length > 80 || body.Names.Any(n => !Name(n))) return Results.BadRequest();
             return Results.Ok(await store.Players(body.Names, ct));
         });
+        app.MapGet("/api/skin", async (HttpRequest request, TursoStore store, CancellationToken ct) =>
+        {
+            var owner = await Owner(request, store, ct);
+            if (owner is null) return Results.Unauthorized();
+            return Results.Ok(new { ok = true, png = await store.Skin(owner, ct) ?? "" });
+        });
         app.MapPost("/api/skin", async (SkinRequest body, HttpRequest request, TursoStore store, CancellationToken ct) =>
         {
             var owner = await Owner(request, store, ct);

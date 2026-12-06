@@ -60,6 +60,12 @@ public sealed partial class TursoStore
         await Sql("INSERT INTO gazyava_players(username, game_name, skin, last_seen) VALUES (?, ?, ?, 0) ON CONFLICT(username) DO UPDATE SET skin=excluded.skin", ct, owner, owner, png ?? "");
     }
 
+    public async Task<string?> Skin(string owner, CancellationToken ct)
+    {
+        await Ensure(ct);
+        return Cell(await Sql("SELECT skin FROM gazyava_players WHERE username = ?", ct, owner), 0, 0);
+    }
+
     public async Task<object> Players(string[] names, CancellationToken ct)
     {
         await Ensure(ct);

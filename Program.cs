@@ -30,7 +30,13 @@ app.MapPost("/api/auth/register", async (Credentials request, TursoStore store, 
         if (!await store.Register(request.Username, request.Password, ct)) return Results.Conflict(new { error = "Username exists." });
         return Results.Ok(await store.Login(request.Username, request.Password, ct));
     }
-    catch (Exception ex) { app.Logger.LogError(ex, "Registration failed"); return Results.Problem("Database unavailable. Check Railway deployment logs.", statusCode: 503); }
+    catch (Exception ex)
+    {
+        app.Logger.LogError("Registration failed: {ExceptionType}: {ExceptionMessage}", ex.GetType().Name, ex.Message);
+        if (ex.Message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase))
+            return Results.Conflict(new { error = "Username exists." });
+        return Results.Problem("Database unavailable. Check Railway deployment logs.", statusCode: 503);
+    }
 });
 app.MapPost("/api/auth/login", async (Credentials request, TursoStore store, CancellationToken ct) =>
 {

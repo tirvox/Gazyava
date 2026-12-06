@@ -31,8 +31,9 @@ public sealed class TursoStore
         response.EnsureSuccessStatusCode();
         var body = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct))!;
         var result = body["results"]?[0];
-        if (result?["type"]?.ToString() == "error" || result?["error"] is not null)
-            throw new InvalidOperationException("Turso SQL error: " + result?["error"]?["message"]);
+        var error = result?["error"] ?? result?["response"]?["error"] ?? result?["response"]?["result"]?["error"];
+        if (result?["type"]?.ToString() == "error" || error is not null)
+            throw new InvalidOperationException("Turso SQL error: " + (error?["message"]?.ToString() ?? error?.ToString() ?? result?["type"]?.ToString()));
         return body;
     }
 

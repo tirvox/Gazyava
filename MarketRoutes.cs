@@ -7,6 +7,7 @@ public static class MarketRoutes
     public sealed record VoteRequest(int Value);
     public sealed record SectionRequest(bool Enabled);
     private static bool Kind(string? kind) => kind is "configs" or "scripts";
+    private static bool AdminName(string? username) => username is not null && (username.Equals("tirvox", StringComparison.OrdinalIgnoreCase) || username.Equals("admin", StringComparison.OrdinalIgnoreCase));
     private static async Task<string?> Owner(HttpRequest request, TursoStore store, CancellationToken ct)
     {
         string header = request.Headers.Authorization.ToString();
@@ -15,9 +16,17 @@ public static class MarketRoutes
     public static void MapMarket(this WebApplication app)
     {
         app.MapGet("/api/market/sections", async (TursoStore store, CancellationToken ct) => Results.Ok(await store.MarketSections(ct)));
+        app.MapPost("/api/market/admin/verify", async (HttpRequest request, IConfiguration config, TursoStore store, CancellationToken ct) =>
+        {
+            if (!AdminName(await Owner(request, store, ct))) return Results.StatusCode(403);
+            var key = config["MARKET_ADMIN_KEY"];
+            return !string.IsNullOrWhiteSpace(key) && request.Headers["X-Market-Admin-Key"].ToString() == key
+                ? Results.Ok(new { ok = true }) : Results.Unauthorized();
+        });
         app.MapPut("/api/market/sections/{kind}", async (string kind, SectionRequest body, HttpRequest request, IConfiguration config, TursoStore store, CancellationToken ct) =>
         {
             if (kind is not ("configs" or "scripts" or "cosmetics")) return Results.BadRequest();
+            if (!AdminName(await Owner(request, store, ct))) return Results.StatusCode(403);
             var key = config["MARKET_ADMIN_KEY"];
             if (string.IsNullOrWhiteSpace(key) || request.Headers["X-Market-Admin-Key"].ToString() != key) return Results.Unauthorized();
             await store.SetMarketSection(kind, body.Enabled, ct);

@@ -78,12 +78,17 @@ try:
             time.sleep(.1)
     a = api('/api/auth/register', {'username': 'TestAlpha', 'password': 'fixture-password'})['token']
     b = api('/api/auth/register', {'username': 'TestBravo', 'password': 'fixture-password'})['token']
+    admin_token = api('/api/auth/register', {'username': 'admin', 'password': 'fixture-password'})['token']
     assert api('/api/market/sections') == {'configs': True, 'scripts': True, 'cosmetics': True}
-    api('/api/market/sections/configs', {'enabled': False}, method='PUT', expected=401)
-    api('/api/market/sections/configs', {'enabled': False}, method='PUT', admin=True)
+    api('/api/market/sections/configs', {'enabled': False}, method='PUT', expected=403)
+    api('/api/market/admin/verify', {}, a, method='POST', admin=True, expected=403)
+    api('/api/market/admin/verify', {}, admin_token, method='POST', expected=401)
+    api('/api/market/admin/verify', {}, admin_token, method='POST', admin=True)
+    api('/api/market/sections/configs', {'enabled': False}, a, method='PUT', admin=True, expected=403)
+    api('/api/market/sections/configs', {'enabled': False}, admin_token, method='PUT', admin=True)
     assert api('/api/market/sections')['configs'] is False
     api('/api/market/configs', expected=403)
-    api('/api/market/sections/configs', {'enabled': True}, method='PUT', admin=True)
+    api('/api/market/sections/configs', {'enabled': True}, admin_token, method='PUT', admin=True)
     item = api('/api/market', {'kind': 'configs', 'title': 'Example', 'body': '{}'}, a)['id']
     assert api('/api/market/item/' + item + '/votes')['likes'] == 0
     api('/api/market/item/' + item + '/vote', {'value': 1}, expected=401, method='PUT')

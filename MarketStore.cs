@@ -16,7 +16,7 @@ public sealed partial class TursoStore
         var rows = Rows(await Sql("SELECT kind, enabled FROM gazyava_market_sections", ct));
         var disabled = rows.Where(row => row?[1]?["value"]?.ToString() == "0")
             .Select(row => row![0]!["value"]!.ToString()).ToHashSet();
-        return new { configs = !disabled.Contains("configs"), scripts = !disabled.Contains("scripts"), cosmetics = !disabled.Contains("cosmetics") };
+        return new { configs = !disabled.Contains("configs"), scripts = !disabled.Contains("scripts"), cosmetics = !disabled.Contains("cosmetics"), game = !disabled.Contains("game") };
     }
 
     public async Task SetMarketSection(string kind, bool enabled, CancellationToken ct)

@@ -16,6 +16,12 @@ public static class MarketRoutes
     public static void MapMarket(this WebApplication app)
     {
         app.MapGet("/api/market/sections", async (TursoStore store, CancellationToken ct) => Results.Ok(await store.MarketSections(ct)));
+        app.MapGet("/api/market/game-access", async (HttpRequest request, TursoStore store, CancellationToken ct) =>
+        {
+            var username = await Owner(request, store, ct);
+            if (username is null) return Results.Unauthorized();
+            return Results.Ok(new { allowed = AdminName(username) || await store.MarketSectionEnabled("game", ct) });
+        });
         app.MapPost("/api/market/admin/verify", async (HttpRequest request, IConfiguration config, TursoStore store, CancellationToken ct) =>
         {
             if (!AdminName(await Owner(request, store, ct))) return Results.StatusCode(403);
@@ -25,7 +31,7 @@ public static class MarketRoutes
         });
         app.MapPut("/api/market/sections/{kind}", async (string kind, SectionRequest body, HttpRequest request, IConfiguration config, TursoStore store, CancellationToken ct) =>
         {
-            if (kind is not ("configs" or "scripts" or "cosmetics")) return Results.BadRequest();
+            if (kind is not ("configs" or "scripts" or "cosmetics" or "game")) return Results.BadRequest();
             if (!AdminName(await Owner(request, store, ct))) return Results.StatusCode(403);
             var key = config["MARKET_ADMIN_KEY"];
             if (string.IsNullOrWhiteSpace(key) || request.Headers["X-Market-Admin-Key"].ToString() != key) return Results.Unauthorized();

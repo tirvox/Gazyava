@@ -51,14 +51,16 @@ with socket.socket() as available:
     port = available.getsockname()[1]
 root = Path(__file__).resolve().parents[1]
 env = os.environ.copy()
-env.update(TURSO_DATABASE_URL=f'http://127.0.0.1:{fixture.server_port}', TURSO_AUTH_TOKEN='fixture', ASPNETCORE_URLS=f'http://127.0.0.1:{port}')
+env.update(TURSO_DATABASE_URL=f'http://127.0.0.1:{fixture.server_port}', TURSO_AUTH_TOKEN='fixture', ASPNETCORE_URLS=f'http://127.0.0.1:{port}', MARKET_ADMIN_KEY='fixture-admin')
 proc = subprocess.Popen(['dotnet', str(root / 'bin/Debug/net10.0/Gazyava.Api.dll')], cwd=root, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-def api(route, body=None, token=None, expected=200):
+def api(route, body=None, token=None, expected=200, method=None, admin=False):
     headers = {'Content-Type': 'application/json'}
     if token:
         headers['Authorization'] = 'Bearer ' + token
-    request = urllib.request.Request(f'http://127.0.0.1:{port}' + route, headers=headers, data=None if body is None else json.dumps(body).encode())
+    if admin:
+        headers['X-Market-Admin-Key'] = 'fixture-admin'
+    request = urllib.request.Request(f'http://127.0.0.1:{port}' + route, headers=headers, data=None if body is None else json.dumps(body).encode(), method=method)
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
             status, content = response.status, response.read()
@@ -76,6 +78,20 @@ try:
             time.sleep(.1)
     a = api('/api/auth/register', {'username': 'TestAlpha', 'password': 'fixture-password'})['token']
     b = api('/api/auth/register', {'username': 'TestBravo', 'password': 'fixture-password'})['token']
+    assert api('/api/market/sections') == {'configs': True, 'scripts': True, 'cosmetics': True}
+    api('/api/market/sections/configs', {'enabled': False}, method='PUT', expected=401)
+    api('/api/market/sections/configs', {'enabled': False}, method='PUT', admin=True)
+    assert api('/api/market/sections')['configs'] is False
+    api('/api/market/configs', expected=403)
+    api('/api/market/sections/configs', {'enabled': True}, method='PUT', admin=True)
+    item = api('/api/market', {'kind': 'configs', 'title': 'Example', 'body': '{}'}, a)['id']
+    assert api('/api/market/item/' + item + '/votes')['likes'] == 0
+    api('/api/market/item/' + item + '/vote', {'value': 1}, expected=401, method='PUT')
+    api('/api/market/item/' + item + '/vote', {'value': 1}, a, method='PUT')
+    api('/api/market/item/' + item + '/vote', {'value': -1}, b, method='PUT')
+    assert api('/api/market/item/' + item + '/votes', token=a) == {'likes': 1, 'dislikes': 1, 'vote': 1}
+    api('/api/market/item/' + item + '/vote', {'value': 0}, a, method='PUT')
+    assert api('/api/market/item/' + item + '/votes')['likes'] == 0
     api('/api/friends', expected=401)
     api('/api/friends', {'nick': 'TestAlpha', 'action': 'send'}, a, 400)
     api('/api/friends', {'nick': 'TestBravo', 'action': 'send'}, a)
@@ -139,6 +155,7 @@ try:
     assert api('/api/profile/LegacyUser')['id'] == legacy['id']
     print('PASS: migrated/stable IDs, cumulative playtime, duplicate/out-of-order reports, account isolation, privacy, login persistence')
     print('PASS: requests, cancel ownership, decline, mutual accept, removal, appearance exchange, input validation, session restore')
+    print('PASS: Market section controls, vote ownership, counts, and replacement')
 finally:
     proc.terminate()
     proc.wait(timeout=10)

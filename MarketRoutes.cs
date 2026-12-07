@@ -4,6 +4,8 @@ using System.Text.RegularExpressions;
 public static class MarketRoutes
 {
     public sealed record PublishRequest(string Kind, string Title, string Body, string? Id, string? ParentId);
+    public sealed record VoteRequest(int Value);
+    public sealed record SectionRequest(bool Enabled);
     private static bool Kind(string? kind) => kind is "configs" or "scripts";
     private static async Task<string?> Owner(HttpRequest request, TursoStore store, CancellationToken ct)
     {
@@ -12,15 +14,44 @@ public static class MarketRoutes
     }
     public static void MapMarket(this WebApplication app)
     {
+        app.MapGet("/api/market/sections", async (TursoStore store, CancellationToken ct) => Results.Ok(await store.MarketSections(ct)));
+        app.MapPut("/api/market/sections/{kind}", async (string kind, SectionRequest body, HttpRequest request, IConfiguration config, TursoStore store, CancellationToken ct) =>
+        {
+            if (kind is not ("configs" or "scripts" or "cosmetics")) return Results.BadRequest();
+            var key = config["MARKET_ADMIN_KEY"];
+            if (string.IsNullOrWhiteSpace(key) || request.Headers["X-Market-Admin-Key"].ToString() != key) return Results.Unauthorized();
+            await store.SetMarketSection(kind, body.Enabled, ct);
+            return Results.Ok(await store.MarketSections(ct));
+        });
+        app.MapGet("/api/market/item/{id}/votes", async (string id, HttpRequest request, TursoStore store, CancellationToken ct) =>
+        {
+            if (!Guid.TryParseExact(id, "N", out _)) return Results.BadRequest();
+            return await store.MarketVotes(id, await Owner(request, store, ct), ct) is { } votes ? Results.Ok(votes) : Results.NotFound();
+        });
+        app.MapPut("/api/market/item/{id}/vote", async (string id, VoteRequest body, HttpRequest request, TursoStore store, CancellationToken ct) =>
+        {
+            if (!Guid.TryParseExact(id, "N", out _) || body.Value is < -1 or > 1) return Results.BadRequest();
+            var owner = await Owner(request, store, ct);
+            if (owner is null) return Results.Unauthorized();
+            if (await store.MarketVotes(id, owner, ct) is null) return Results.NotFound();
+            await store.SetMarketVote(id, owner, body.Value, ct);
+            return Results.Ok(await store.MarketVotes(id, owner, ct));
+        });
         app.MapGet("/api/market/{kind}", async (string kind, HttpRequest request, TursoStore store, CancellationToken ct) =>
-            !Kind(kind) ? Results.BadRequest() : Results.Ok(await store.MarketList(kind, await Owner(request, store, ct), ct)));
+            !Kind(kind) ? Results.BadRequest() : !await store.MarketSectionEnabled(kind, ct) ? Results.StatusCode(403) : Results.Ok(await store.MarketList(kind, await Owner(request, store, ct), ct)));
         app.MapGet("/api/market/item/{id}", async (string id, TursoStore store, CancellationToken ct) =>
-            !Guid.TryParseExact(id, "N", out _) ? Results.BadRequest() : await store.MarketGet(id, ct) is { } item ? Results.Ok(item) : Results.NotFound());
+        {
+            if (!Guid.TryParseExact(id, "N", out _)) return Results.BadRequest();
+            var kind = await store.MarketItemKind(id, ct);
+            if (kind is null) return Results.NotFound();
+            return await store.MarketSectionEnabled(kind, ct) ? Results.Ok(await store.MarketGet(id, ct)) : Results.StatusCode(403);
+        });
         app.MapPost("/api/market", async (PublishRequest body, HttpRequest request, TursoStore store, CancellationToken ct) =>
         {
             var owner = await Owner(request, store, ct);
             if (owner is null) return Results.Unauthorized();
             if (!Kind(body.Kind) || body.Title is null || !Regex.IsMatch(body.Title, "^[\\p{L}\\p{N}_ .-]{1,64}$") || body.Body is null || body.Body.Length is < 1 or > 262144 || (body.Id != null && !Guid.TryParseExact(body.Id, "N", out _)) || (body.ParentId != null && !Guid.TryParseExact(body.ParentId, "N", out _))) return Results.BadRequest();
+            if (!await store.MarketSectionEnabled(body.Kind, ct)) return Results.StatusCode(403);
             if (body.Kind == "configs") { try { using var _ = JsonDocument.Parse(body.Body); } catch (JsonException) { return Results.BadRequest(new { message = "Неверный JSON конфига." }); } }
             try { return Results.Ok(await store.MarketPublish(owner, body.Kind, body.Title, body.Body, body.Id, body.ParentId, ct)); }
             catch (UnauthorizedAccessException) { return Results.StatusCode(403); }

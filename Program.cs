@@ -14,14 +14,14 @@ app.MapSocial();
 app.MapMarket();
 var scriptAssistGate = new SemaphoreSlim(1);
 app.MapPost("/api/scripts/assist", async (ScriptAssist input, HttpRequest request, TursoStore store,
-    IHttpClientFactory clients, IConfiguration config, CancellationToken ct) =>
+    IHttpClientFactory clients, IConfiguration config, ILogger<ScriptAssist> logger, CancellationToken ct) =>
 {
     var token = Bearer(request);
     if (token is null || await store.UsernameForSession(token, ct) is null) return Results.Unauthorized();
     if (string.IsNullOrWhiteSpace(input.Prompt) || input.Prompt.Length > 2000 ||
         input.Source is null || input.Source.Length > 24000 || input.Console is null || input.Console.Length > 3000)
         return Results.BadRequest();
-    var key = config["OLLAMA_API_KEY"];
+    var key = config["OLLAMA_API_KEY"]?.Trim();
     if (string.IsNullOrWhiteSpace(key)) return Results.Problem("Script assistant is not configured", statusCode: 503);
     if (!await scriptAssistGate.WaitAsync(0, ct)) return Results.StatusCode(429);
     try
@@ -36,10 +36,32 @@ app.MapPost("/api/scripts/assist", async (ScriptAssist input, HttpRequest reques
                 new { role = "user", content = $"Request:\n{input.Prompt}\nSource:\n{input.Source}\nConsole:\n{input.Console}" }
             }
         });
-        using var response = await clients.CreateClient().SendAsync(upstream, ct);
-        if (!response.IsSuccessStatusCode) return Results.Problem("Ollama request failed", statusCode: 502);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(75));
+        using var response = await clients.CreateClient().SendAsync(upstream, timeout.Token);
+        if (!response.IsSuccessStatusCode)
+        {
+            int status = (int)response.StatusCode;
+            logger.LogWarning("Ollama Beam returned HTTP {Status}", status);
+            return status switch
+            {
+                401 or 403 => Results.Problem("Ollama отклонил ключ или доступ к Beam", statusCode: 503),
+                402 => Results.Problem("Для Beam закончился доступный баланс Ollama", statusCode: 402),
+                429 => Results.Problem("Достигнут лимит запросов Ollama", statusCode: 429),
+                _ => Results.Problem($"Ollama Beam ответил HTTP {status}", statusCode: 502)
+            };
+        }
         var reply = JsonNode.Parse(await response.Content.ReadAsStringAsync(ct))?["message"]?["content"]?.GetValue<string>();
         return string.IsNullOrWhiteSpace(reply) ? Results.Problem("Empty Ollama response", statusCode: 502) : Results.Ok(new { code = reply });
+    }
+    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+    {
+        return Results.Problem("Ollama не ответил вовремя", statusCode: 504);
+    }
+    catch (HttpRequestException)
+    {
+        logger.LogWarning("Network request to Ollama Beam failed");
+        return Results.Problem("Railway не смог подключиться к Ollama", statusCode: 502);
     }
     finally { scriptAssistGate.Release(); }
 });

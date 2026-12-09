@@ -59,7 +59,7 @@ public sealed partial class TursoStore
             await Sql("CREATE TABLE IF NOT EXISTS gazyava_friendships (sender TEXT COLLATE NOCASE NOT NULL, receiver TEXT COLLATE NOCASE NOT NULL, status TEXT NOT NULL, PRIMARY KEY(sender, receiver))", ct);
             await Sql("CREATE TABLE IF NOT EXISTS gazyava_players (username TEXT PRIMARY KEY COLLATE NOCASE, game_name TEXT NOT NULL COLLATE NOCASE, cosmetics TEXT NOT NULL DEFAULT '[]', skin TEXT, last_seen INTEGER NOT NULL)", ct);
             await Sql("CREATE TABLE IF NOT EXISTS gazyava_account_ids (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE COLLATE NOCASE)", ct);
-            await Sql("INSERT OR IGNORE INTO gazyava_account_ids(username) SELECT username FROM gazyava_users ORDER BY created_at, username", ct);
+            await Sql("INSERT OR IGNORE INTO gazyava_account_ids(username) SELECT u.username FROM gazyava_users u WHERE NOT EXISTS (SELECT 1 FROM gazyava_account_ids a WHERE a.username = u.username COLLATE NOCASE) ORDER BY u.created_at, u.username", ct);
             await Sql("CREATE TABLE IF NOT EXISTS gazyava_play_runs (run_id TEXT PRIMARY KEY, username TEXT NOT NULL COLLATE NOCASE, seconds INTEGER NOT NULL DEFAULT 0)", ct);
             _ready = true;
         }
@@ -129,7 +129,7 @@ public sealed partial class TursoStore
     public async Task<(long Id, long Seconds)> AccountStats(string username, CancellationToken ct)
     {
         await Ensure(ct);
-        await Sql("INSERT OR IGNORE INTO gazyava_account_ids(username) VALUES (?)", ct, username);
+        await Sql("INSERT OR IGNORE INTO gazyava_account_ids(username) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM gazyava_account_ids WHERE username = ?)", ct, username, username);
         var body = await Sql("SELECT id, (SELECT COALESCE(SUM(seconds),0) FROM gazyava_play_runs WHERE username=?) FROM gazyava_account_ids WHERE username=?", ct, username, username);
         return (long.Parse(Cell(body, 0, 0)!), long.Parse(Cell(body, 0, 1)!));
     }

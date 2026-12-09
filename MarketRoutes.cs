@@ -6,7 +6,19 @@ public static class MarketRoutes
     public sealed record PublishRequest(string Kind, string Title, string Body, string? Id, string? ParentId);
     public sealed record VoteRequest(int Value);
     public sealed record SectionRequest(bool Enabled);
-    private static bool Kind(string? kind) => kind is "configs" or "scripts";
+    private static bool Kind(string? kind) => kind is "configs" or "scripts" or "capes";
+
+    internal static bool ValidCape(string? png)
+    {
+        if (string.IsNullOrEmpty(png)) return true;
+        if (png.Length > 16384) return false;
+        Span<byte> data = stackalloc byte[12288];
+        return Convert.TryFromBase64String(png, data, out int size) && size >= 33 &&
+            data[..8].SequenceEqual(new byte[] {137,80,78,71,13,10,26,10}) &&
+            data.Slice(12,4).SequenceEqual("IHDR"u8) &&
+            System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(data.Slice(16,4)) == 64 &&
+            System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(data.Slice(20,4)) == 32;
+    }
     private static bool AdminName(string? username) => username is not null && (username.Equals("tirvox", StringComparison.OrdinalIgnoreCase) || username.Equals("admin", StringComparison.OrdinalIgnoreCase));
     private static async Task<string?> Owner(HttpRequest request, TursoStore store, CancellationToken ct)
     {
@@ -67,6 +79,7 @@ public static class MarketRoutes
             if (owner is null) return Results.Unauthorized();
             if (!Kind(body.Kind) || body.Title is null || !Regex.IsMatch(body.Title, "^[\\p{L}\\p{N}_ .-]{1,64}$") || body.Body is null || body.Body.Length is < 1 or > 262144 || (body.Id != null && !Guid.TryParseExact(body.Id, "N", out _)) || (body.ParentId != null && !Guid.TryParseExact(body.ParentId, "N", out _))) return Results.BadRequest();
             if (!await store.MarketSectionEnabled(body.Kind, ct)) return Results.StatusCode(403);
+            if (body.Kind == "capes" && !ValidCape(body.Body)) return Results.BadRequest();
             if (body.Kind == "configs") { try { using var _ = JsonDocument.Parse(body.Body); } catch (JsonException) { return Results.BadRequest(new { message = "Неверный JSON конфига." }); } }
             try { return Results.Ok(await store.MarketPublish(owner, body.Kind, body.Title, body.Body, body.Id, body.ParentId, ct)); }
             catch (UnauthorizedAccessException) { return Results.StatusCode(403); }

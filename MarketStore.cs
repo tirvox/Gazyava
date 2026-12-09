@@ -27,6 +27,7 @@ public sealed partial class TursoStore
 
     public async Task<bool> MarketSectionEnabled(string kind, CancellationToken ct)
     {
+        if (kind == "capes") kind = "cosmetics";
         await EnsureMarket(ct);
         return Cell(await Sql("SELECT enabled FROM gazyava_market_sections WHERE kind = ?", ct, kind), 0, 0) is not "0";
     }

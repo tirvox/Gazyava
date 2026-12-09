@@ -37,7 +37,8 @@ public static class SocialRoutes
             var owner = await Owner(request, store, ct);
             if (owner is null) return Results.Unauthorized();
             if (!Name(body.GameName) || body.Cosmetics == null || body.Cosmetics.Length > 6 || body.Cosmetics.Any(id => !Regex.IsMatch(id, "^[a-zA-Z0-9_-]{1,80}$"))) return Results.BadRequest();
-            await store.PublishPlayer(owner, body.GameName, System.Text.Json.JsonSerializer.Serialize(body.Cosmetics), ct);
+            if (!MarketRoutes.ValidCape(body.Cape)) return Results.BadRequest();
+            await store.PublishPlayer(owner, body.GameName, System.Text.Json.JsonSerializer.Serialize(new { ids = body.Cosmetics, cape = body.Cape }), ct);
             return Results.Ok(new { ok = true });
         });
         app.MapPost("/api/players/query", async (PlayerQuery body, TursoStore store, CancellationToken ct) =>
@@ -75,7 +76,7 @@ public static class SocialRoutes
         });
     }
     public sealed record FriendRequest(string Nick, string Action);
-    public sealed record PlayerAppearance(string GameName, string[] Cosmetics);
+    public sealed record PlayerAppearance(string GameName, string[] Cosmetics, string? Cape = null);
     public sealed record PlayerQuery(string[] Names);
     public sealed record SkinRequest(string? Png);
     public sealed record PlaytimeRequest(string RunId, long Seconds);

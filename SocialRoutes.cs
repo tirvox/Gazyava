@@ -39,7 +39,7 @@ public static class SocialRoutes
         }
     }
     private static bool Name(string? value) => value != null && Regex.IsMatch(value, "^[A-Za-z0-9_]{3,16}$");
-    private static async Task<string?> Owner(HttpRequest request, TursoStore store, CancellationToken ct)
+    internal static async Task<string?> Owner(HttpRequest request, TursoStore store, CancellationToken ct)
     {
         string header = request.Headers.Authorization.ToString();
         return header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? await store.UsernameForSession(header[7..].Trim(), ct) : null;

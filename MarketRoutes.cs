@@ -6,7 +6,36 @@ public static class MarketRoutes
     public sealed record PublishRequest(string Kind, string Title, string Body, string? Id, string? ParentId);
     public sealed record VoteRequest(int Value);
     public sealed record SectionRequest(bool Enabled);
-    private static bool Kind(string? kind) => kind is "configs" or "scripts" or "capes" or "skins";
+    internal static bool ModelKind(string? kind) => kind is "wings" or "bodywear" or "pet" or "hat" or "mount";
+
+    internal static bool ValidModel(string kind, string? data)
+    {
+        if (!ModelKind(kind) || data is null || data.Length > 65536) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(data);
+            var root = doc.RootElement;
+            if (root.GetProperty("type").GetString() != kind ||
+                root.GetProperty("name").GetString() is not string name || string.IsNullOrWhiteSpace(name) || name.Length > 48) return false;
+            var parts = root.GetProperty("boxes");
+            if (parts.GetArrayLength() is < 1 or > 64) return false;
+            foreach (var part in parts.EnumerateArray())
+            {
+                if (!part.GetProperty("color").TryGetInt32(out var color) || color is < 0 or >= 12) return false;
+                if (part.TryGetProperty("shape", out var shape) && shape.GetString() is not
+                    ("BOX" or "SPHERE" or "CYLINDER" or "CONE" or "PYRAMID" or "WEDGE")) return false;
+                foreach (var field in new[]{"x","y","z","width","height","depth","pitch","yaw","roll"})
+                {
+                    if (!part.GetProperty(field).TryGetSingle(out var n) || !float.IsFinite(n) || Math.Abs(n) > 360) return false;
+                    if ((field is "width" or "height" or "depth") && (n < .25f || n > 64)) return false;
+                }
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { return false; }
+    }
+
+    private static bool Kind(string? kind) => ModelKind(kind) || kind is "configs" or "scripts" or "capes" or "skins";
 
     private static bool ValidSkin(string png)
     {
@@ -92,6 +121,8 @@ public static class MarketRoutes
             if (owner is null) return Results.Unauthorized();
             if (!Kind(body.Kind) || body.Title is null || !Regex.IsMatch(body.Title, "^[\\p{L}\\p{N}_ .-]{1,64}$") || body.Body is null || body.Body.Length is < 1 or > 262144 || (body.Id != null && !Guid.TryParseExact(body.Id, "N", out _)) || (body.ParentId != null && !Guid.TryParseExact(body.ParentId, "N", out _))) return Results.BadRequest();
             if (!await store.MarketSectionEnabled(body.Kind, ct)) return Results.StatusCode(403);
+            if (body.ParentId != null && body.Kind is not ("configs" or "scripts")) return Results.BadRequest();
+            if (ModelKind(body.Kind) && !ValidModel(body.Kind, body.Body)) return Results.BadRequest();
             if (body.Kind == "capes" && !ValidCape(body.Body)) return Results.BadRequest();
             if (body.Kind == "skins" && !ValidSkin(body.Body)) return Results.BadRequest();
             if (body.Kind == "configs") { try { using var _ = JsonDocument.Parse(body.Body); } catch (JsonException) { return Results.BadRequest(new { message = "Неверный JSON конфига." }); } }

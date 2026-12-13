@@ -87,7 +87,7 @@ public sealed partial class TursoStore
             if (!included.Add(name)) continue;
             var appearance = JsonNode.Parse(row[2]!["value"]!.ToString());
             var cape = (appearance as JsonObject)?["cape"]?.ToString();
-            result.Add(new { gameName = name, username = row[1]!["value"]!.ToString(), cosmetics = appearance is JsonArray ? appearance : appearance?["ids"], skin = row[3]?["value"]?.ToString(), cape });
+            result.Add(new { gameName = name, username = row[1]!["value"]!.ToString(), cosmetics = appearance is JsonArray ? appearance : appearance?["ids"], skin = row[3]?["value"]?.ToString(), cape, models = (appearance as JsonObject)?["models"] });
         }
         return result;
     }

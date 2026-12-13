@@ -74,7 +74,8 @@ public static class SocialRoutes
             if (owner is null) return Results.Unauthorized();
             if (!Name(body.GameName) || body.Cosmetics == null || body.Cosmetics.Length > 6 || body.Cosmetics.Any(id => !Regex.IsMatch(id, "^[a-zA-Z0-9_-]{1,80}$"))) return Results.BadRequest();
             if (!MarketRoutes.ValidCape(body.Cape)) return Results.BadRequest();
-            await store.PublishPlayer(owner, body.GameName, System.Text.Json.JsonSerializer.Serialize(new { ids = body.Cosmetics, cape = body.Cape }), ct);
+            if (body.Models is { } models && (models.Count > 5 || models.Any(m => !MarketRoutes.ValidModel(m.Key, m.Value)))) return Results.BadRequest();
+            await store.PublishPlayer(owner, body.GameName, System.Text.Json.JsonSerializer.Serialize(new { ids = body.Cosmetics, cape = body.Cape, models = body.Models }), ct);
             NotifyAppearance(body.GameName);
             return Results.Ok(new { ok = true });
         });
@@ -116,7 +117,7 @@ public static class SocialRoutes
         });
     }
     public sealed record FriendRequest(string Nick, string Action);
-    public sealed record PlayerAppearance(string GameName, string[] Cosmetics, string? Cape = null);
+    public sealed record PlayerAppearance(string GameName, string[] Cosmetics, string? Cape = null, Dictionary<string,string>? Models = null);
     public sealed record PlayerQuery(string[] Names, long Revision = 0);
     public sealed record SkinRequest(string? Png);
     public sealed record PlaytimeRequest(string RunId, long Seconds);

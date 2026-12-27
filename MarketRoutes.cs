@@ -35,7 +35,7 @@ public static class MarketRoutes
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { return false; }
     }
 
-    private static bool Kind(string? kind) => ModelKind(kind) || kind is "configs" or "scripts" or "capes" or "skins";
+    private static bool Kind(string? kind) => ModelKind(kind) || kind is "configs" or "scripts" or "capes" or "skins" or "graffiti";
 
     private static bool ValidSkin(string png)
     {
@@ -125,6 +125,7 @@ public static class MarketRoutes
             if (ModelKind(body.Kind) && !ValidModel(body.Kind, body.Body)) return Results.BadRequest();
             if (body.Kind == "capes" && !ValidCape(body.Body)) return Results.BadRequest();
             if (body.Kind == "skins" && !ValidSkin(body.Body)) return Results.BadRequest();
+            if (body.Kind == "graffiti" && !GraffitiRoutes.ValidImage(body.Body)) return Results.BadRequest();
             if (body.Kind == "configs") { try { using var _ = JsonDocument.Parse(body.Body); } catch (JsonException) { return Results.BadRequest(new { message = "Неверный JSON конфига." }); } }
             try { return Results.Ok(await store.MarketPublish(owner, body.Kind, body.Title, body.Body, body.Id, body.ParentId, ct)); }
             catch (UnauthorizedAccessException) { return Results.StatusCode(403); }

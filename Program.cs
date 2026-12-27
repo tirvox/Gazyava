@@ -13,6 +13,7 @@ var app = builder.Build();
 app.MapSocial();
 app.MapIrc();
 app.MapMarket();
+app.MapGraffiti();
 var scriptAssistGate = new SemaphoreSlim(1);
 app.MapPost("/api/scripts/assist", async (ScriptAssist input, HttpRequest request, TursoStore store,
     IHttpClientFactory clients, IConfiguration config, ILogger<ScriptAssist> logger, CancellationToken ct) =>

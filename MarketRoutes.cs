@@ -10,7 +10,7 @@ public static class MarketRoutes
 
     internal static bool ValidModel(string kind, string? data)
     {
-        if (!ModelKind(kind) || data is null || data.Length > 65536) return false;
+        if (!ModelKind(kind) || data is null || System.Text.Encoding.UTF8.GetByteCount(data) > 6 * 1024 * 1024) return false;
         try
         {
             using var doc = JsonDocument.Parse(data);
@@ -119,7 +119,7 @@ public static class MarketRoutes
         {
             var owner = await Owner(request, store, ct);
             if (owner is null) return Results.Unauthorized();
-            if (!Kind(body.Kind) || body.Title is null || !Regex.IsMatch(body.Title, "^[\\p{L}\\p{N}_ .-]{1,64}$") || body.Body is null || body.Body.Length is < 1 or > 262144 || (body.Id != null && !Guid.TryParseExact(body.Id, "N", out _)) || (body.ParentId != null && !Guid.TryParseExact(body.ParentId, "N", out _))) return Results.BadRequest();
+            if (!Kind(body.Kind) || body.Title is null || !Regex.IsMatch(body.Title, "^[\\p{L}\\p{N}_ .-]{1,64}$") || string.IsNullOrEmpty(body.Body) || (!ModelKind(body.Kind) && body.Body.Length > 262144) || (body.Id != null && !Guid.TryParseExact(body.Id, "N", out _)) || (body.ParentId != null && !Guid.TryParseExact(body.ParentId, "N", out _))) return Results.BadRequest();
             if (!await store.MarketSectionEnabled(body.Kind, ct)) return Results.StatusCode(403);
             if (body.ParentId != null && body.Kind is not ("configs" or "scripts")) return Results.BadRequest();
             if (ModelKind(body.Kind) && !ValidModel(body.Kind, body.Body)) return Results.BadRequest();
